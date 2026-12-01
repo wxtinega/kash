@@ -16,12 +16,14 @@ import com.kash.app.data.KashPrefs
 import com.kash.app.data.RepoState
 import com.kash.app.ui.report.reportEntries
 import com.kash.insights.Budgets
+import com.kash.insights.DayPlans
 import com.kash.insights.MonthlyReports
 import java.time.LocalDate
 import java.time.YearMonth
 
 /**
- * One heads-up when a budget passes 75%, and one if it goes over. Each at most once per month.
+ * One heads-up when a budget passes 75%, and one if it goes over (each once a month), plus one
+ * when a day's limit is passed (once that day).
  * Only when budgets are switched on. The lock screen shows no amounts.
  */
 object BudgetNotifier {
@@ -30,10 +32,17 @@ object BudgetNotifier {
     fun check(context: Context, state: RepoState, prefs: KashPrefs, onScreen: Boolean, today: LocalDate) {
         if (!state.ready || !prefs.budgetsEnabled()) return
         val budgets = prefs.budgets()
-        if (budgets.isEmpty()) return
+        val plans = prefs.dayPlans()
+        if (budgets.isEmpty() && plans.isEmpty()) return
         val month = YearMonth.from(today)
-        val report = MonthlyReports.build(state.reportEntries(), month)
-        val due = Budgets.alerts(Budgets.status(budgets, report, today), month, prefs.budgetAlertsSent())
+        val entries = state.reportEntries()
+        val report = MonthlyReports.build(entries, month)
+        val sent = prefs.budgetAlertsSent()
+        // Today's limit first (more urgent), then the monthly ones.
+        val daily = DayPlans.lines(budgets, plans, today).mapNotNull { cat ->
+            DayPlans.overToday(DayPlans.status(cat, budgets.firstOrNull { it.category == cat }?.limit, plans, entries, today), sent)
+        }
+        val due = daily + Budgets.alerts(Budgets.status(budgets, report, today), month, sent)
         if (due.isEmpty()) return
         prefs.markBudgetAlerts(due.map { it.key })
         if (onScreen || !canNotify(context)) return // on screen: the Budgets card already shows it

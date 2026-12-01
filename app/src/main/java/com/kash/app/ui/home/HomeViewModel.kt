@@ -14,6 +14,9 @@ import com.kash.app.data.TxItem
 import com.kash.insights.Category
 import com.kash.insights.BudgetStatus
 import com.kash.insights.Budgets
+import com.kash.insights.DayBudget
+import com.kash.insights.DayPlan
+import com.kash.insights.DayPlans
 import com.kash.insights.MonthlyReports
 import com.kash.app.data.BudgetStore
 import com.kash.app.ui.report.reportEntries
@@ -55,6 +58,10 @@ data class HomeUi(
     /** Budgets (optional). Empty and hidden unless switched on in Settings. */
     val budgetsOn: Boolean = false,
     val budgets: List<BudgetStatus> = emptyList(),
+    /** Today's limit per line, with the day-by-day maths. */
+    val dayBudgets: List<DayBudget> = emptyList(),
+    /** Plans for today and later, for editing. */
+    val dayPlans: List<DayPlan> = emptyList(),
     /** Suggested limits from last month's spending; key null = all spending. */
     val budgetSuggestions: Map<Category?, Money> = emptyMap(),
 )
@@ -83,6 +90,11 @@ class HomeViewModel(private val repo: KashRepository, private val budgetStore: B
         val entries = if (budgetSettings.enabled) s.reportEntries() else emptyList()
         val budgetStatus = if (budgetSettings.enabled && budgetSettings.budgets.isNotEmpty())
             Budgets.status(budgetSettings.budgets, MonthlyReports.build(entries, thisMonth), today) else emptyList()
+        // Day-by-day limits: one line per monthly budget and per anything with a day plan.
+        val dayBudgets = if (!budgetSettings.enabled) emptyList() else
+            DayPlans.lines(budgetSettings.budgets, budgetSettings.plans, today).map { cat ->
+                DayPlans.status(cat, budgetSettings.budgets.firstOrNull { it.category == cat }?.limit, budgetSettings.plans, entries, today)
+            }
         val lastMonth = if (budgetSettings.enabled) MonthlyReports.build(entries, thisMonth.minusMonths(1)).takeIf { !it.isEmpty } else null
         val recent = s.transactions.take(6).map { t -> opt[t.id]?.let { t.copy(category = it) } ?: t }
         HomeUi(
@@ -108,6 +120,8 @@ class HomeViewModel(private val repo: KashRepository, private val budgetStore: B
             senderQuestions = s.senderQuestions,
             budgetsOn = budgetSettings.enabled,
             budgets = budgetStatus,
+            dayBudgets = dayBudgets,
+            dayPlans = budgetSettings.plans.filter { !it.date.isBefore(today) },
             budgetSuggestions = if (lastMonth == null) emptyMap() else
                 (listOf<Category?>(null) + Budgets.budgetable).mapNotNull { c -> Budgets.suggest(lastMonth, c)?.let { c to it } }.toMap(),
         )
@@ -115,6 +129,8 @@ class HomeViewModel(private val repo: KashRepository, private val budgetStore: B
 
     fun setBudget(category: Category?, limit: Money) = budgetStore.set(category, limit)
     fun removeBudget(category: Category?) = budgetStore.remove(category)
+    fun setDayPlan(category: Category?, date: LocalDate, amount: Money) = budgetStore.setPlan(category, date, amount)
+    fun removeDayPlan(category: Category?, date: LocalDate) = budgetStore.removePlan(category, date)
 
     fun setShowOlder(show: Boolean) = showOlder.update { show }
 

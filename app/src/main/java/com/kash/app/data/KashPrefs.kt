@@ -94,4 +94,19 @@ class KashPrefs(context: Context) {
     fun budgetAlertsSent(): Set<String> = store.getStringSet("budget_alerts")
     fun markBudgetAlerts(keys: Collection<String>) =
         store.putStringSet("budget_alerts", (budgetAlertsSent() + keys).toList().takeLast(200).toSet())
+
+    /** Limits for specific days: "ALL|2026-12-02|100000". Kept for 60 days, then dropped. */
+    fun dayPlans(): List<com.kash.insights.DayPlan> {
+        val cutoff = java.time.LocalDate.now().minusDays(60)
+        return store.getStringSet("day_plans").mapNotNull { e ->
+            val p = e.split('|').takeIf { it.size == 3 } ?: return@mapNotNull null
+            val category = if (p[0] == "ALL") null else runCatching { com.kash.insights.Category.valueOf(p[0]) }.getOrNull() ?: return@mapNotNull null
+            val date = runCatching { java.time.LocalDate.parse(p[1]) }.getOrNull()?.takeIf { !it.isBefore(cutoff) } ?: return@mapNotNull null
+            val cents = p[2].toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            com.kash.insights.DayPlan(category, date, Money(cents))
+        }.sortedBy { it.date }
+    }
+
+    fun setDayPlans(list: List<com.kash.insights.DayPlan>) =
+        store.putStringSet("day_plans", list.map { "${it.category?.name ?: "ALL"}|${it.date}|${it.amount.cents}" }.toSet())
 }

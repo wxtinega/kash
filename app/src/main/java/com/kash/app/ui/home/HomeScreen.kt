@@ -97,6 +97,16 @@ fun HomeScreen(
             onDismiss = { budgetEdit = null },
         )
     }
+    var planEdit by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<DayPlanEdit?>(null) }
+    planEdit?.let { e ->
+        DayPlanDialog(
+            edit = e,
+            plans = ui.dayPlans,
+            onSave = { cat, date, m -> vm.setDayPlan(cat, date, m); planEdit = null },
+            onRemove = { cat, date -> vm.removeDayPlan(cat, date); planEdit = null },
+            onDismiss = { planEdit = null },
+        )
+    }
     val showSkeleton = rememberShowLoading(!ui.ready)
 
     LazyColumn(
@@ -146,7 +156,7 @@ fun HomeScreen(
 
         // Budgets: only when switched on in Settings.
         if (ui.budgetsOn) {
-            item(key = "budgets") { BudgetsCard(ui.budgets, hidden, onEdit = { budgetEdit = it }, modifier = Modifier.animateItem()) }
+            item(key = "budgets") { BudgetsCard(ui.budgets, ui.dayBudgets, ui.dayPlans, hidden, onEdit = { budgetEdit = it }, onPlan = { planEdit = it }, modifier = Modifier.animateItem()) }
         }
 
         ui.senderQuestions.forEach { q ->

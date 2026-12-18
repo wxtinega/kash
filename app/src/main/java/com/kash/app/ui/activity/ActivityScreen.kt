@@ -45,6 +45,9 @@ data class ActivityUi(
     val ready: Boolean = false,
     val query: String = "",
     val activeFilter: TxFilter = TxFilter.ALL,
+    /** Accounts to filter by (shown only when there's more than one) and the chosen one (null = all). */
+    val accounts: List<Pair<String, String>> = emptyList(),
+    val activeAccount: String? = null,
     val days: List<Pair<LocalDate, List<TxItem>>> = emptyList(),
     val totalCount: Int = 0,
 )
@@ -60,9 +63,10 @@ class ActivityViewModel(repo: KashRepository) : ViewModel() {
         private set
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow(TxFilter.ALL)
+    private val account = MutableStateFlow<String?>(null)
 
     /** Recomputed on every keystroke. Filtering local data takes microseconds, so no debounce or spinner. */
-    val ui: StateFlow<ActivityUi> = combine(repo.state, query, filter) { s, q, f ->
+    val ui: StateFlow<ActivityUi> = combine(repo.state, query, filter, account) { s, q, f, acct ->
         val needle = q.trim().lowercase()
         val matches = s.transactions.filter { t ->
             val passesFilter = when (f) {
@@ -71,7 +75,7 @@ class ActivityViewModel(repo: KashRepository) : ViewModel() {
                 TxFilter.IN -> t.incoming
                 TxFilter.UNSORTED -> t.category == null
             }
-            passesFilter && (
+            passesFilter && (acct == null || t.accountId == acct) && (
                 needle.isEmpty() ||
                     t.title.lowercase().contains(needle) ||
                     (t.category?.label?.lowercase()?.contains(needle) == true) ||
@@ -82,6 +86,8 @@ class ActivityViewModel(repo: KashRepository) : ViewModel() {
             ready = s.ready,
             query = q,
             activeFilter = f,
+            accounts = s.accounts.map { it.id to it.name },
+            activeAccount = acct?.takeIf { id -> s.accounts.any { it.id == id } },
             days = matches.groupBy { it.at.toLocalDate() }.toList().sortedByDescending { it.first },
             totalCount = s.transactions.size,
         )
@@ -93,6 +99,7 @@ class ActivityViewModel(repo: KashRepository) : ViewModel() {
         query.value = q // the list filters from this, a moment later; the box doesn't wait for it
     }
     fun setFilter(f: TxFilter) { filter.value = f }
+    fun setAccount(id: String?) { account.value = id }
 }
 
 @Composable
@@ -120,6 +127,17 @@ fun ActivityScreen(vm: ActivityViewModel, hidden: Boolean, contentPadding: Paddi
                 items(TxFilter.entries.toList(), key = { it.name }) { f -> Pill(f.label, ui.activeFilter == f, { vm.setFilter(f) }) }
             }
         }
+        // Filter by account (e.g. each M-Pesa line, or Co-op) when there's more than one.
+        if (ui.accounts.size > 1) {
+            item(key = "account-filters") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    item(key = "acct-all") { Pill("All accounts", ui.activeAccount == null, { vm.setAccount(null) }) }
+                    items(ui.accounts, key = { "acct-" + it.first }) { (id, name) ->
+                        Pill(name, ui.activeAccount == id, { vm.setAccount(if (ui.activeAccount == id) null else id) })
+                    }
+                }
+            }
+        }
 
         when {
             !ui.ready -> if (showSkeleton) items(6) { SkeletonRow() }
@@ -132,7 +150,7 @@ fun ActivityScreen(vm: ActivityViewModel, hidden: Boolean, contentPadding: Paddi
                     "No matches",
                     if (ui.query.isNotBlank()) "Nothing matches \"${ui.query}\". Try a name, a category like Food, or an amount." else "No transactions in this filter.",
                     actionLabel = "Clear search",
-                    onAction = { vm.setQuery(""); vm.setFilter(TxFilter.ALL) },
+                    onAction = { vm.setQuery(""); vm.setFilter(TxFilter.ALL); vm.setAccount(null) },
                 )
             }
             else -> ui.days.forEach { (day, txs) ->

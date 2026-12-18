@@ -45,7 +45,7 @@ fun TxRow(tx: TxItem, hidden: Boolean, modifier: Modifier = Modifier) {
             .heightIn(min = 56.dp)
             .padding(vertical = Space.s)
             .clearAndSetSemantics {
-                contentDescription = "${tx.title}, $categoryLabel, ${tx.amount.spoken(hidden, tx.incoming)}" +
+                contentDescription = "${tx.title}, " + (tx.lineName?.let { "$it, " } ?: "") + "$categoryLabel, ${tx.amount.spoken(hidden, tx.incoming)}" +
                     (if (tx.fee.isPositive) ", plus ${tx.fee.spoken(hidden)} transaction cost" else "") + ", ${tx.at.shortTime()}"
             },
         verticalAlignment = Alignment.CenterVertically,
@@ -61,6 +61,21 @@ fun TxRow(tx: TxItem, hidden: Boolean, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(tx.title, style = MaterialTheme.typography.bodyLarge, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Two M-Pesa lines: a small tag in each line's own colour.
+            if (tx.lineIndex != null && tx.lineName != null) {
+                val lc = lineColor(tx.lineIndex, c.isDark)
+                Row(
+                    Modifier
+                        .padding(vertical = 2.dp)
+                        .background(lc.copy(alpha = if (c.isDark) 0.20f else 0.12f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(6.dp).background(lc, androidx.compose.foundation.shape.CircleShape))
+                    Spacer(Modifier.width(4.dp))
+                    Text(tx.lineName, style = MaterialTheme.typography.labelSmall, color = lc, maxLines = 1)
+                }
+            }
             Text(
                 "$categoryLabel · ${tx.at.shortTime()}" +
                     (if (tx.fee.isPositive) " · ${tx.fee.display(hidden)} cost" else "") +
@@ -81,3 +96,9 @@ fun TxRow(tx: TxItem, hidden: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+
+/** Each M-Pesa line's colour: teal for the first, violet for the second (lifted in dark mode). */
+fun lineColor(index: Int, dark: Boolean): androidx.compose.ui.graphics.Color {
+    val c = androidx.compose.ui.graphics.Color(if (index % 2 == 0) 0xFF0E7490 else 0xFF7C3AED)
+    return if (dark) androidx.compose.ui.graphics.lerp(c, androidx.compose.ui.graphics.Color.White, 0.45f) else c
+}

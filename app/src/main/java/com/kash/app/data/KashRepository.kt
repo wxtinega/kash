@@ -45,6 +45,11 @@ data class TxItem(
     val at: LocalDateTime,
     val provider: Provider,
     val pending: Boolean = false,
+    /** Account card it belongs to: the provider, or "MPESA#<sim>" with two M-Pesa lines. */
+    val accountId: String = provider.name,
+    /** With two M-Pesa lines: 0 or 1 (which line) and its short name, for the coloured tag. */
+    val lineIndex: Int? = null,
+    val lineName: String? = null,
 )
 
 data class Question(
@@ -235,6 +240,14 @@ class LocalRepository(
         // Two M-Pesa lines: split by SIM; sends between them are transfers (tested in core: Lines).
         val lines = com.kash.parser.Lines.mpesaLines(parsed, LocalDateTime.now().minusDays(45))
         val linked = bankLinked + ownMoves.map { it.tx.code } + com.kash.parser.Lines.ownTransfers(parsed, lines)
+        val names = prefs?.accountNames().orEmpty()
+        // Which line a payment came from (only with two M-Pesa lines): index and short name.
+        fun lineTag(tx: Transaction): Pair<Int, String>? {
+            if (tx.provider != Provider.MPESA) return null
+            val line = com.kash.parser.Lines.lineOf(tx, lines) ?: return null
+            val i = lines.indexOf(line)
+            return i to (names["MPESA#$line"] ?: "Line ${i + 1}")
+        }
         val externalMoves = ownMoves.filter { it.tx.code !in bankLinked }.groupBy({ it.bank }, { it.at to it.delta })
         val recentCutoff = LocalDateTime.now().minusDays(90)
         ownAccountQuestions = bankMoves.filter { it.key !in ownAnswers && it.at.isAfter(recentCutoff) }
@@ -261,6 +274,7 @@ class LocalRepository(
                 if (tx.fee.isPositive) items += TxItem(
                     id = tx.code + "-fee", title = "Fuliza access fee", subtitle = "M-Pesa",
                     amount = tx.fee, incoming = false, category = Category.FEES, at = tx.occurredAt, provider = tx.provider,
+                    accountId = accountId(tx, lines), lineIndex = lineTag(tx)?.first, lineName = lineTag(tx)?.second,
                 )
                 continue
             }
@@ -291,10 +305,12 @@ class LocalRepository(
                 at = tx.occurredAt,
                 provider = tx.provider,
                 pending = tx.pending,
+                accountId = accountId(tx, lines),
+                lineIndex = lineTag(tx)?.first,
+                lineName = lineTag(tx)?.second,
             )
         }
 
-        val names = prefs?.accountNames().orEmpty()
         val accounts = accountsFrom(parsed, lines, names, externalMoves)
         val gaps = parsed.groupBy { accountId(it, lines) }.flatMap { (id, list) ->
             val name = accounts.firstOrNull { it.id == id }?.name ?: list.first().provider.displayName

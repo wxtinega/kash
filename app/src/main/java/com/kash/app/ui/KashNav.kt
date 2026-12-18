@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
@@ -197,10 +199,17 @@ private fun BottomBar(current: String?, onSelect: (Tab) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Icon(tab.icon, null, Modifier.size(22.dp), tint = if (isSelected) c.accent else c.textMuted)
+                // The current tab sits in an accent pill; the others stay quiet.
+                Box(
+                    Modifier
+                        .size(width = 56.dp, height = 30.dp)
+                        .background(if (isSelected) c.accent else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(15.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(tab.icon, null, Modifier.size(20.dp), tint = if (isSelected) c.onAccent else c.textMuted) }
+                Spacer(Modifier.height(4.dp))
                 Text(
                     tab.label,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isSelected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium),
                     color = if (isSelected) c.text else c.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

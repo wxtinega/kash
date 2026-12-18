@@ -31,6 +31,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.kash.parser.Money
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -278,26 +283,85 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun Header(ui: HomeUi, hidden: Boolean, onToggleHidden: () -> Unit, loading: Boolean) {
     val c = Kash.colors
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Net worth", style = MaterialTheme.typography.labelLarge, color = c.textMuted)
-            if (loading) {
-                Skeleton(Modifier.padding(top = Space.xs).width(180.dp).height(36.dp))
-            } else {
-                Text(
-                    if (ui.ready && ui.hasData) ui.netWorth.display(hidden) else "—",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = c.text,
-                    maxLines = 1,
-                    modifier = Modifier.semantics { contentDescription = "Net worth " + ui.netWorth.spoken(hidden) },
-                )
+    val ink = c.onAccent
+    // "Your money": the one big number, on the accent, with the last 7 days underneath.
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(c.accent)
+            .padding(start = Space.l, end = Space.s, top = Space.s, bottom = Space.m),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Your money", style = MaterialTheme.typography.labelLarge, color = ink, modifier = Modifier.weight(1f))
+            Box(
+                Modifier.size(Space.touch).pressable(onToggleHidden, CircleShape, onClickLabel = if (hidden) "Show amounts" else "Hide amounts"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(if (hidden) Lucide.Eye else Lucide.EyeOff, if (hidden) "Show amounts" else "Hide amounts", tint = ink, modifier = Modifier.size(20.dp))
             }
         }
-        Box(
-            Modifier.size(Space.touch).pressable(onToggleHidden, CircleShape, onClickLabel = if (hidden) "Show amounts" else "Hide amounts"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(if (hidden) Lucide.Eye else Lucide.EyeOff, if (hidden) "Show amounts" else "Hide amounts", tint = c.textMuted, modifier = Modifier.size(20.dp))
+        if (loading) {
+            Skeleton(Modifier.width(200.dp).height(44.dp))
+        } else {
+            val full = if (ui.ready && ui.hasData) ui.netWorth.display(hidden) else "—"
+            val dot = full.lastIndexOf('.')
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    append(if (dot > 0) full.substring(0, dot) else full)
+                    if (dot > 0) withStyle(androidx.compose.ui.text.SpanStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold)) { append(full.substring(dot)) }
+                },
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.03).em),
+                color = ink,
+                maxLines = 1,
+                modifier = Modifier.semantics { contentDescription = "Your money " + ui.netWorth.spoken(hidden) },
+            )
+        }
+        ui.weekChange?.takeIf { ui.ready && ui.hasData }?.let { diff ->
+            val less = diff.cents < 0
+            val amount = if (less) Money.ZERO - diff else diff
+            Spacer(Modifier.height(Space.xs))
+            Text(
+                if (diff.cents == 0L) "Same spending as last week"
+                else "${amount.display(hidden)} ${if (less) "less" else "more"} spent than last week",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = ink,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(ink.copy(alpha = 0.12f)).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+        if (ui.ready && ui.hasData && ui.week.isNotEmpty()) {
+            Spacer(Modifier.height(Space.m))
+            WeekBars(ui.week, hidden, ink, Modifier.padding(end = Space.s))
+        }
+    }
+}
+
+/** Last 7 days as small bars, today solid. Amounts are read out for screen readers. */
+@Composable
+private fun WeekBars(week: List<Pair<java.time.LocalDate, Money>>, hidden: Boolean, ink: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    val max = week.maxOf { it.second.cents }.coerceAtLeast(1)
+    val dayFmt = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+    Row(
+        modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+            contentDescription = "Spending, last 7 days: " + week.joinToString(", ") { (d, m) -> "${d.format(dayFmt)} ${m.spoken(hidden)}" }
+        },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        week.forEachIndexed { i, (day, amount) ->
+            val today = i == week.lastIndex
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.BottomCenter) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height((56f * amount.cents / max).coerceAtLeast(4f).dp)
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
+                            .background(if (today) ink else ink.copy(alpha = 0.28f)),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(day.format(dayFmt), style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (today) FontWeight.Bold else FontWeight.Medium), color = ink)
+            }
         }
     }
 }
@@ -306,34 +370,50 @@ private fun Header(ui: HomeUi, hidden: Boolean, onToggleHidden: () -> Unit, load
 private fun SafeToSpendCard(safe: SafeToSpend.Result, ui: HomeUi, hidden: Boolean) {
     val c = Kash.colors
     val until = ui.nextIncome?.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)) ?: ""
+    val short = safe.status == SafeToSpend.Status.SHORT
+    val leftFraction = if (safe.perDay.cents <= 0) 0f else (safe.leftToday.cents.toFloat() / safe.perDay.cents).coerceIn(0f, 1f)
     GlassCard(strong = true, modifier = Modifier.animateContentSize()) {
-        Text("Safe to spend", style = MaterialTheme.typography.labelLarge, color = c.textMuted)
-        Spacer(Modifier.height(Space.xxs))
-        Text(
-            when (safe.status) {
-                SafeToSpend.Status.SHORT -> "Money is short until $until"
-                else -> "${safe.perDay.display(hidden)} a day until $until"
-            },
-            style = MaterialTheme.typography.headlineSmall,
-            color = c.text,
-        )
-        Spacer(Modifier.height(Space.s))
-        // Thin, calm progress bar for today's allowance.
-        val used = if (safe.perDay.cents <= 0) 1f else (1f - safe.leftToday.cents.toFloat() / safe.perDay.cents).coerceIn(0f, 1f)
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(c.skeleton)) {
-            Box(Modifier.fillMaxWidth(used).height(4.dp).background(if (used >= 1f) c.negative else c.accent))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Safe to spend today", style = MaterialTheme.typography.labelLarge, color = c.textMuted)
+                if (short) {
+                    Text("Money is short until $until", style = MaterialTheme.typography.headlineSmall, color = c.text)
+                } else if (safe.leftToday.cents >= 0) {
+                    Text(
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            append(safe.leftToday.display(hidden))
+                            withStyle(androidx.compose.ui.text.SpanStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textMuted)) {
+                                append("  left of ${safe.perDay.display(hidden)}")
+                            }
+                        },
+                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, fontWeight = FontWeight.ExtraBold),
+                        color = c.text,
+                    )
+                } else {
+                    Text("${(Money.ZERO - safe.leftToday).display(hidden)} over today", style = MaterialTheme.typography.headlineSmall, color = c.negative)
+                }
+            }
+            if (!short) {
+                // Ring: how much of today's amount is left.
+                val ringColor = if (safe.leftToday.cents < 0) c.negative else c.accent
+                Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.foundation.Canvas(Modifier.size(56.dp)) {
+                        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        val inset = 3.5.dp.toPx()
+                        val box = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset)
+                        val at = androidx.compose.ui.geometry.Offset(inset, inset)
+                        drawArc(c.skeleton, 0f, 360f, false, at, box, style = stroke)
+                        if (leftFraction > 0f) drawArc(ringColor, -90f, 360f * leftFraction, false, at, box, style = stroke)
+                    }
+                    Text("${(leftFraction * 100).toInt()}%", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = c.text)
+                }
+            }
         }
         Spacer(Modifier.height(Space.xs))
         Text(
-            if (safe.leftToday.cents >= 0) "${safe.leftToday.display(hidden)} left today" else "${(-safe.leftToday).display(hidden)} over today's amount",
-            style = MaterialTheme.typography.bodySmall,
-            color = c.textMuted,
-        )
-        if (ui.fuliza.isPositive) {
-            Text("Includes ${ui.fuliza.display(hidden)} Fuliza you still owe", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
-        }
-        Text(
-            "Assumes your next money arrives on $until. Setting your own payday is coming soon.",
+            "${safe.perDay.display(hidden)} a day until $until" +
+                (if (ui.fuliza.isPositive) " · includes ${ui.fuliza.display(hidden)} Fuliza owed" else "") +
+                ". Assumes your next money arrives on $until.",
             style = MaterialTheme.typography.bodySmall,
             color = c.textMuted,
         )
@@ -387,7 +467,7 @@ private fun AccountTile(
 ) {
     val c = Kash.colors
     GlassCard(
-        modifier = Modifier.widthIn(min = 140.dp),
+        modifier = Modifier.widthIn(min = 160.dp),
         contentPadding = PaddingValues(Space.m),
         onClick = onClick,
         onClickLabel = if (onClick != null) "Set $name balance" else null,
@@ -398,7 +478,7 @@ private fun AccountTile(
             Text(name, style = MaterialTheme.typography.labelMedium, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(Space.xs))
-        Text(amount, style = MaterialTheme.typography.titleMedium, color = if (negative) c.negative else c.text, maxLines = 1)
+        Text(amount, style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.ExtraBold), color = if (negative) c.negative else c.text, maxLines = 1)
         if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = c.textMuted, maxLines = 1)
     }
 }

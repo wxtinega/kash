@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import com.kash.app.ui.tint
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +50,14 @@ fun TxRow(tx: TxItem, hidden: Boolean, modifier: Modifier = Modifier) {
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconDot(tx.category?.icon() ?: Lucide.CircleHelp, tint = if (tx.category == null) c.accentText else c.text)
+        // Each category in its own colour (an unsorted payment in the accent), on a soft tile.
+        val tint = tx.category?.tint(c.isDark) ?: c.accentText
+        androidx.compose.foundation.layout.Box(
+            Modifier
+                .size(36.dp)
+                .background(tint.copy(alpha = if (c.isDark) 0.18f else 0.10f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(tx.category?.icon() ?: Lucide.CircleHelp, null, Modifier.size(18.dp), tint = tint) }
         Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(tx.title, style = MaterialTheme.typography.bodyLarge, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)

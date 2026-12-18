@@ -56,6 +56,10 @@ data class HomeUi(
     val fuliza: Money = Money.ZERO,
     val senderQuestions: List<SenderQuestion> = emptyList(),
     val ownAccountQuestions: List<com.kash.app.data.OwnAccountQuestion> = emptyList(),
+    /** Spending on each of the last 7 days, oldest first (today last). */
+    val week: List<Pair<LocalDate, Money>> = emptyList(),
+    /** This week's spending minus the week before; null when there's nothing to compare with. */
+    val weekChange: Money? = null,
     /** Budgets (optional). Empty and hidden unless switched on in Settings. */
     val budgetsOn: Boolean = false,
     val budgets: List<BudgetStatus> = emptyList(),
@@ -88,7 +92,11 @@ class HomeViewModel(private val repo: KashRepository, private val budgetStore: B
             .fold(Money.ZERO) { acc, t -> acc + t.amount + t.fee }
         // Budgets: only worked out when switched on.
         val thisMonth = YearMonth.from(today)
-        val entries = if (budgetSettings.enabled) s.reportEntries() else emptyList()
+        val entries = s.reportEntries()
+        // Last 7 days of spending (today last) and the change against the 7 days before.
+        val week = (6 downTo 0).map { back -> today.minusDays(back.toLong()).let { d -> d to DayPlans.spentOn(entries, null, d) } }
+        val prevWeek = (7..13).fold(Money.ZERO) { a, back -> a + DayPlans.spentOn(entries, null, today.minusDays(back.toLong())) }
+        val thisWeek = week.fold(Money.ZERO) { a, d -> a + d.second }
         val budgetStatus = if (budgetSettings.enabled && budgetSettings.budgets.isNotEmpty())
             Budgets.status(budgetSettings.budgets, MonthlyReports.build(entries, thisMonth), today) else emptyList()
         // Day-by-day limits: one line per monthly budget and per anything with a day plan.
@@ -121,6 +129,8 @@ class HomeViewModel(private val repo: KashRepository, private val budgetStore: B
             senderQuestions = s.senderQuestions,
             ownAccountQuestions = s.ownAccountQuestions,
             budgetsOn = budgetSettings.enabled,
+            week = week,
+            weekChange = if (prevWeek.isPositive) thisWeek - prevWeek else null,
             budgets = budgetStatus,
             dayBudgets = dayBudgets,
             dayPlans = budgetSettings.plans.filter { !it.date.isBefore(today) },

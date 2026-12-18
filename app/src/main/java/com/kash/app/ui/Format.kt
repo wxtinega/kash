@@ -64,6 +64,36 @@ val CATEGORY_ICON_CHOICES: List<Pair<String, ImageVector>> by lazy {
     )
 }
 
+/**
+ * Each category's own colour, used on its icon so lists are quick to scan. Muted hues that pass
+ * contrast on Kash's light surfaces; lifted for dark mode. The user's own categories take turns
+ * through the same set.
+ */
+fun Category.tint(dark: Boolean): androidx.compose.ui.graphics.Color {
+    val base = when (this) {
+        Category.FOOD -> 0xFFB45309
+        Category.FUEL_TRANSPORT -> 0xFF0E7490
+        Category.AIRTIME_DATA -> 0xFF1D4ED8
+        Category.RENT_HOUSING -> 0xFF6D28D9
+        Category.UTILITIES -> 0xFF0369A1
+        Category.SCHOOL -> 0xFF4338CA
+        Category.SHOPPING -> 0xFF7C3AED
+        Category.GOING_OUT -> 0xFFBE185D
+        Category.BETTING -> 0xFFB91C1C
+        Category.HEALTH -> 0xFF047857
+        Category.FAMILY -> 0xFF9D174D
+        Category.FRIENDS -> 0xFF0F766E
+        Category.SUBSCRIPTIONS -> 0xFF5B21B6
+        Category.CASH -> 0xFF4D7C0F
+        Category.LOAN_REPAYMENT -> 0xFF92400E
+        Category.SAVINGS, Category.MONEY_IN -> 0xFF15803D
+        Category.FEES, Category.TRANSFER, Category.OTHER -> 0xFF57534E
+        else -> listOf(0xFF0E7490, 0xFFBE185D, 0xFF4338CA, 0xFFB45309, 0xFF047857, 0xFF7C3AED)[ordinal % 6]
+    }
+    val c = androidx.compose.ui.graphics.Color(base)
+    return if (dark) androidx.compose.ui.graphics.lerp(c, androidx.compose.ui.graphics.Color.White, 0.45f) else c
+}
+
 /** The category's icon: the one the user picked, else the built-in one. */
 fun Category.icon(): ImageVector =
     com.kash.app.data.CategoryIconChoices.chosen[this]?.let { key -> CATEGORY_ICON_CHOICES.firstOrNull { it.first == key }?.second }

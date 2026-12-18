@@ -35,7 +35,9 @@ class SmsPipeline(
 
     fun process(sms: RawSms): ParseOutcome {
         val body = Sanitizer.cleanBody(sms.body) ?: return ParseOutcome.Ignored(IgnoreReason.MALFORMED)
-        val fallbackTime = LocalDateTime.ofInstant(sms.receivedAt, zone)
+        // Messages state times to the minute. One without a time (e.g. a Fuliza repayment) gets the
+        // minute it arrived, so it sorts with its neighbours by arrival order, not ahead of them.
+        val fallbackTime = LocalDateTime.ofInstant(sms.receivedAt, zone).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
 
         val outcome = when (val sender = senders.classify(sms.sender)) {
             is SenderClass.Trusted -> when (sender.provider) {
@@ -58,11 +60,11 @@ class SmsPipeline(
             return ParseOutcome.Duplicate(linkTx.code)
         }
         return when (outcome) {
-            is ParseOutcome.Parsed -> outcome.copy(tx = outcome.tx.copy(receivedAt = sms.receivedAt))
+            is ParseOutcome.Parsed -> outcome.copy(tx = outcome.tx.copy(receivedAt = sms.receivedAt, line = sms.line?.takeIf { it >= 0 }))
             is ParseOutcome.NeedsReview -> {
                 val partial = outcome.partial
                 if (partial != null && !seen.markIfNew(partial.code)) ParseOutcome.Duplicate(partial.code)
-                else outcome.copy(partial = partial?.copy(receivedAt = sms.receivedAt))
+                else outcome.copy(partial = partial?.copy(receivedAt = sms.receivedAt, line = sms.line?.takeIf { it >= 0 }))
             }
             else -> outcome
         }

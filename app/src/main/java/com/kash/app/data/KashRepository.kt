@@ -79,6 +79,9 @@ data class ScamWarning(val sender: String, val reasons: List<ScamSignal>, val at
 /** "Messages from CO-OP look like Co-op Bank. Is this your bank?" */
 data class SenderQuestion(val sender: String, val provider: Provider, val example: Money)
 
+/** "Is Co-op Bank account …3101 yours?" Asked once per account (or once for money from a bank). */
+data class OwnAccountQuestion(val key: String, val what: String, val bank: Provider, val example: Money, val intoBank: Boolean)
+
 data class MissingMoney(val account: String, val amount: Money, val between: LocalDateTime, val and: LocalDateTime)
 
 data class RepoState(
@@ -93,6 +96,7 @@ data class RepoState(
     val scams: List<ScamWarning> = emptyList(),
     val gaps: List<MissingMoney> = emptyList(),
     val senderQuestions: List<SenderQuestion> = emptyList(),
+    val ownAccountQuestions: List<OwnAccountQuestion> = emptyList(),
     /** Every wallet/bank Kash found messages from, and which ones the user removed. */
     val seenProviders: List<Provider> = emptyList(),
     val ignoredProviders: Set<Provider> = emptySet(),
@@ -112,6 +116,12 @@ interface KashRepository {
     suspend fun answer(txId: String, category: Category)
     /** The user confirmed (or rejected) an unfamiliar sender as their bank. Re-reads messages. */
     suspend fun answerSender(sender: String, provider: Provider, isMyBank: Boolean)
+    /** Yes = money between M-Pesa and this bank account is a transfer, and moves the bank's balance. */
+    suspend fun answerOwnAccount(key: String, own: Boolean)
+    /** Recompute from the messages already read (e.g. after categories were renamed or deleted). */
+    suspend fun refresh()
+    /** Give an account card its own name (e.g. one of two M-Pesa lines). Blank = default name. */
+    suspend fun renameAccount(id: String, name: String?)
     /** For accounts whose messages never state a balance (e.g. Co-op deposits). Re-computes. */
     suspend fun setBalance(provider: Provider, balance: Money)
     /** Remove an account from Kash (its messages are ignored) or bring it back. */
@@ -139,6 +149,7 @@ class LocalRepository(
     override suspend fun sync(): Unit = lock.withLock { withContext(Dispatchers.Default) { syncLocked() } }
 
     private var senderQuestions: List<SenderQuestion> = emptyList()
+    private var ownAccountQuestions: List<OwnAccountQuestion> = emptyList()
 
     private suspend fun syncLocked() {
         val pipeline = SmsPipeline(senders = SenderPolicy.withConfirmed(prefs?.confirmedSenders().orEmpty()))
@@ -169,6 +180,20 @@ class LocalRepository(
         sync()
     }
 
+    override suspend fun refresh() {
+        withContext(Dispatchers.Default) { _state.update { build(it.scams) } }
+    }
+
+    override suspend fun renameAccount(id: String, name: String?) {
+        prefs?.setAccountName(id, name)
+        withContext(Dispatchers.Default) { _state.update { build(it.scams) } }
+    }
+
+    override suspend fun answerOwnAccount(key: String, own: Boolean) {
+        prefs?.setOwnAccount(key, own)
+        withContext(Dispatchers.Default) { _state.update { build(it.scams) } }
+    }
+
     override suspend fun setTracked(provider: Provider, tracked: Boolean) {
         prefs?.setTracked(provider, tracked)
         withContext(Dispatchers.Default) { _state.update { build(it.scams) } }
@@ -196,17 +221,33 @@ class LocalRepository(
         val ignored = prefs?.ignoredProviders().orEmpty()
         val all = parsed
         // Linked codes come from ALL messages, so an M-Pesa → removed-bank deposit still reads as a transfer.
-        val linked = all.mapNotNull { it.linkedCode }.toSet()
+        val bankLinked = all.mapNotNull { it.linkedCode }.toSet()
         val parsed = all.filter { it.provider !in ignored }
         // Fund account numbers confirmed by the fund itself (e.g. Co-op MMF "CL42326").
         val fundAccounts = parsed.filter { it.type == TxType.FUND_DEPOSIT || it.type == TxType.FUND_REDEMPTION }
             .mapNotNull { t -> t.accountNumber?.let { it.uppercase() to fundSchemeFor(t.provider) } }.toMap()
+        // M-Pesa <-> own bank moves (tested in core: BankLinks). Answered "yes" = a transfer that also
+        // moves that bank's balance. A move the bank itself texted about is counted from the bank's message.
+        val ownAnswers = prefs?.ownAccounts().orEmpty()
+        val bankMoves = com.kash.parser.BankLinks.candidates(parsed.filter { it.provider == Provider.MPESA }, fundAccounts.keys)
+            .filter { it.bank !in ignored }
+        val ownMoves = bankMoves.filter { ownAnswers[it.key] == true }
+        // Two M-Pesa lines: split by SIM; sends between them are transfers (tested in core: Lines).
+        val lines = com.kash.parser.Lines.mpesaLines(parsed, LocalDateTime.now().minusDays(45))
+        val linked = bankLinked + ownMoves.map { it.tx.code } + com.kash.parser.Lines.ownTransfers(parsed, lines)
+        val externalMoves = ownMoves.filter { it.tx.code !in bankLinked }.groupBy({ it.bank }, { it.at to it.delta })
+        val recentCutoff = LocalDateTime.now().minusDays(90)
+        ownAccountQuestions = bankMoves.filter { it.key !in ownAnswers && it.at.isAfter(recentCutoff) }
+            .sortedByDescending { it.at }.distinctBy { it.key }.take(3)
+            .map { OwnAccountQuestion(it.key, it.what, it.bank, it.tx.amount, it.delta.cents > 0) }
         val categorizer = Categorizer(learned = learned, linkedCodes = { linked }, fundAccounts = { fundAccounts })
         val items = mutableListOf<TxItem>()
         val questions = mutableListOf<Question>()
         val investEvents = mutableMapOf<String, MutableList<InvestmentEvent>>()
 
         for (tx in parsed) {
+            // A balance check only states the balance (used for the account card); nothing to list.
+            if (tx.type == TxType.BALANCE) continue
             if (tx.type == TxType.FUND_DEPOSIT || tx.type == TxType.FUND_REDEMPTION) {
                 // Confirmation of money already moved: updates savings only (the tracker merges it
                 // with the M-Pesa/bank payment if both exist, so it's never counted twice).
@@ -253,21 +294,14 @@ class LocalRepository(
             )
         }
 
-        val gaps = parsed.groupBy { it.provider }.flatMap { (provider, list) ->
-            BalanceChain.check(list).map { MissingMoney(provider.displayName, it.difference, it.previous.occurredAt, it.tx.occurredAt) }
+        val names = prefs?.accountNames().orEmpty()
+        val accounts = accountsFrom(parsed, lines, names, externalMoves)
+        val gaps = parsed.groupBy { accountId(it, lines) }.flatMap { (id, list) ->
+            val name = accounts.firstOrNull { it.id == id }?.name ?: list.first().provider.displayName
+            BalanceChain.check(list).map { MissingMoney(name, it.difference, it.previous.occurredAt, it.tx.occurredAt) }
         }
-
-        // Fuliza owed: each loan message states the new total owed; each repayment reduces it.
-        var fuliza = Money.ZERO
-        for (t in parsed.sortedWith(compareBy<Transaction> { it.occurredAt }.thenBy { it.receivedAt })) {
-            when (t.type) {
-                TxType.FULIZA_LOAN -> fuliza = t.fulizaOutstanding ?: (fuliza + t.amount + t.fee)
-                TxType.FULIZA_REPAY -> fuliza = (fuliza - t.amount).let { if (it.cents < 0) Money.ZERO else it }
-                else -> Unit
-            }
-        }
-
-        val accounts = accountsFrom(parsed, fuliza)
+        // Fuliza owed across all M-Pesa lines (each card shows its own).
+        val fuliza = accounts.fold(Money.ZERO) { a, c -> a + c.owed }
         val today = LocalDate.now()
         val holdings = investEvents.mapNotNull { (id, events) ->
             SchemeRegistry.byId(id)?.let { InvestmentTracker.summarize(it, events, today) }
@@ -283,6 +317,7 @@ class LocalRepository(
             scams = scams,
             gaps = gaps,
             senderQuestions = senderQuestions.filter { it.provider !in ignored },
+            ownAccountQuestions = ownAccountQuestions,
             seenProviders = all.map { it.provider }.distinct().sortedBy { if (it.isMobileMoney) 0 else 1 },
             ignoredProviders = ignored,
             fulizaOutstanding = fuliza,
@@ -295,30 +330,33 @@ class LocalRepository(
      * (whichever is newer), moved up/down by every later message that doesn't state a balance.
      * Banks whose messages never state a balance (Co-op deposits) show "Set balance" until the user does.
      */
-    private fun accountsFrom(all: List<Transaction>, fuliza: Money): List<AccountCard> {
+    /** Card id: the provider, or "MPESA#<sim>" for each of two M-Pesa lines. */
+    private fun accountId(tx: Transaction, lines: List<Int>): String =
+        com.kash.parser.Lines.lineOf(tx, lines)?.takeIf { tx.provider == Provider.MPESA }?.let { "MPESA#$it" } ?: tx.provider.name
+
+    private fun accountsFrom(
+        all: List<Transaction>,
+        lines: List<Int>,
+        names: Map<String, String>,
+        external: Map<Provider, List<Pair<LocalDateTime, Money>>> = emptyMap(),
+    ): List<AccountCard> {
         val manual = prefs?.manualBalances().orEmpty()
-        return all.filter { it.type.flow != Flow.NONE }.groupBy { it.provider }.map { (provider, list) ->
-            val ordered = list.sortedWith(compareBy<Transaction> { it.occurredAt }.thenBy { it.receivedAt })
-            val stated = ordered.lastOrNull { it.balanceAfter != null }
-            val typed = manual[provider]
-            var balance: Money? = null
-            var at: LocalDateTime? = null
-            var after: LocalDateTime? = null
-            if (typed != null && (stated == null || typed.second.isAfter(stated.occurredAt))) {
-                balance = typed.first; at = typed.second; after = typed.second
-            } else if (stated != null) {
-                balance = stated.balanceAfter; at = stated.occurredAt; after = stated.occurredAt
-            }
-            var estimated = false
-            if (balance != null && after != null) {
-                ordered.filter { it.occurredAt.isAfter(after) && it.balanceAfter == null }.forEach { t ->
-                    balance = balance!! + BalanceChain.delta(t); at = t.occurredAt; estimated = true
-                }
-            }
+        val byId = all.filter { it.type.flow != Flow.NONE }.groupBy { accountId(it, lines) }
+        // A bank can have a card from M-Pesa moves alone (e.g. Co-op never texts about M-Pesa deposits).
+        val ids = (byId.keys + external.keys.map { it.name }).distinct()
+        val activeCutoff = LocalDateTime.now().minusDays(45)
+        return ids.mapNotNull { id ->
+            val txs = byId[id].orEmpty()
+            val provider = txs.firstOrNull()?.provider ?: runCatching { Provider.valueOf(id) }.getOrNull() ?: return@mapNotNull null
+            val line = id.substringAfter('#', "").toIntOrNull()
+            // A SIM no longer in use (no M-Pesa messages lately) doesn't get a card of its own.
+            if (line != null && line !in lines) return@mapNotNull null
+            val f = com.kash.parser.BankLinks.fold(txs, if (line == null) manual[provider] else null, if (line == null) external[provider].orEmpty() else emptyList())
+            val defaultName = if (line != null) "${provider.displayName} · Line ${lines.indexOf(line) + 1}" else provider.displayName
             AccountCard(
-                provider.name, provider.displayName, provider, balance, at,
-                owed = if (provider == Provider.MPESA) fuliza else Money.ZERO,
-                estimated = estimated,
+                id, names[id] ?: defaultName, provider, f.balance, f.at,
+                owed = if (provider == Provider.MPESA) com.kash.parser.FulizaLedger.outstanding(txs.filter { it.provider == Provider.MPESA }) else Money.ZERO,
+                estimated = f.estimated,
             )
         }.sortedBy { if (it.provider?.isMobileMoney == true) 0 else 1 }
     }

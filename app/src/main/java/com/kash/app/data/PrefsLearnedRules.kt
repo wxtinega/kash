@@ -23,4 +23,7 @@ class PrefsLearnedRules(context: Context) : LearnedRules {
         store.getString(key.value)?.let { runCatching { Category.valueOf(it) }.getOrNull() }
 
     override fun put(key: MerchantKey, category: Category) = store.putString(key.value, category.name)
+
+    /** Forget every answer that pointed at [category] (used when the user deletes one of their own). */
+    fun forget(category: Category) = store.removeWhereValue { it == category.name }
 }

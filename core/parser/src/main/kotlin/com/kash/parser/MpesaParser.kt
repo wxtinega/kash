@@ -88,20 +88,26 @@ class MpesaParser(rules: List<RuleSpec> = DEFAULT_RULES) {
         val time = Fields.dateTime(body)
 
         val partial = Transaction(
-            code = code,
+            // A Fuliza notice carries the same code as the payment it covered. It's a separate event
+            // (new debt), so it gets its own key instead of being dropped as a duplicate.
+            code = if (rule.type == TxType.FULIZA_LOAN) "$code-FULIZA" else code,
             provider = Provider.MPESA,
             type = rule.type,
-            amount = amount ?: Money.ZERO,
+            amount = if (rule.type == TxType.BALANCE) Money.ZERO else amount ?: Money.ZERO,
             fee = fee,
             counterparty = who,
             counterpartyPhone = phone,
             accountNumber = account,
             occurredAt = time ?: fallbackTime,
-            balanceAfter = balance,
+            balanceAfter = if (rule.type == TxType.BALANCE) amount else balance,
             reversesCode = ref,
-            fulizaOutstanding = if (rule.type == TxType.FULIZA_LOAN || rule.type == TxType.FULIZA_REPAY) {
-                Fields.fulizaOutstanding(body)
-            } else null,
+            fulizaOutstanding = when {
+                rule.type == TxType.FULIZA_LOAN -> Fields.fulizaOutstanding(body)
+                // "used to fully pay your outstanding Fuliza" = nothing owed any more
+                rule.type == TxType.FULIZA_REPAY && FULLY_PAID.containsMatchIn(body) -> Money.ZERO
+                rule.type == TxType.FULIZA_REPAY -> Fields.fulizaOutstanding(body)
+                else -> null
+            },
             confidence = if (time != null) Confidence.HIGH else Confidence.MEDIUM,
         )
 
@@ -129,12 +135,14 @@ class MpesaParser(rules: List<RuleSpec> = DEFAULT_RULES) {
         private val INCOMING_WORDS = Regex("""\b(received|deposited|credited|reversed|refund(?:ed)?)\b""", RegexOption.IGNORE_CASE)
         private val TO_WHO = Regex("""\bto (.+?)(?: for account | on\s*\d|\.\s|$)""", RegexOption.IGNORE_CASE)
         private val FROM_WHO = Regex("""\bfrom (.+?)(?: on\s*\d|\.\s|$)""", RegexOption.IGNORE_CASE)
+        private val FULLY_PAID = Regex("used to fully pay", RegexOption.IGNORE_CASE)
         private val FAILED = Regex("""^\s*Failed\b|insufficient funds|could not be completed""", RegexOption.IGNORE_CASE)
         private const val A = Fields.AMT
 
         /** Order matters: more specific formats first. */
         val DEFAULT_RULES = listOf(
             RuleSpec(TxType.REVERSAL, """Transaction (?<ref>[A-Z][A-Z0-9]{9}) has been reversed""", needsAmount = false),
+            RuleSpec(TxType.BALANCE, """Your account balance was:?\s*M-PESA Account\s*:\s*$A""", needsAmount = false, needsBalance = false),
             RuleSpec(TxType.FULIZA_LOAN, """Fuliza M-PESA amount is\s*$A""", needsBalance = false),
             RuleSpec(TxType.FULIZA_REPAY, """$A from your M-PESA has been used to (?:fully |partially )?pay your outstanding Fuliza"""),
             RuleSpec(TxType.MSHWARI_WITHDRAW, """$A transferred from M-Shwari account"""),

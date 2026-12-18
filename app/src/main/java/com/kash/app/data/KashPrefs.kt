@@ -109,4 +109,50 @@ class KashPrefs(context: Context) {
 
     fun setDayPlans(list: List<com.kash.insights.DayPlan>) =
         store.putStringSet("day_plans", list.map { "${it.category?.name ?: "ALL"}|${it.date}|${it.amount.cents}" }.toSet())
+
+    /** Answers to "Is this your own bank account?" keyed like "COOP|acct|2547…" or "COOP|from". */
+    fun ownAccounts(): Map<String, Boolean> =
+        store.getStringSet("own_accounts").mapNotNull { e ->
+            val i = e.lastIndexOf('=')
+            if (i <= 0) null else e.substring(0, i) to (e.substring(i + 1) == "1")
+        }.toMap()
+
+    fun setOwnAccount(key: String, own: Boolean) {
+        val rest = store.getStringSet("own_accounts").filterNot { it.startsWith("$key=") }
+        store.putStringSet("own_accounts", (rest + "$key=${if (own) "1" else "0"}").toSet())
+    }
+
+    /** Names the user gave accounts, e.g. "MPESA#3" -> "Biz line". */
+    fun accountNames(): Map<String, String> =
+        store.getStringSet("account_names").mapNotNull { e ->
+            val i = e.indexOf('=')
+            if (i <= 0) null else e.substring(0, i) to e.substring(i + 1)
+        }.toMap()
+
+    fun setAccountName(id: String, name: String?) {
+        val rest = store.getStringSet("account_names").filterNot { it.startsWith("$id=") }
+        val clean = name?.trim()?.take(30)?.takeIf { it.isNotEmpty() }
+        store.putStringSet("account_names", (rest + listOfNotNull(clean?.let { "$id=$it" })).toSet())
+    }
+
+    /** The user's names for categories ("FOOD=Chakula", "CUSTOM_1=Church"). */
+    fun categoryNames(): Map<com.kash.insights.Category, String> = pairs("category_names")
+    fun setCategoryName(c: com.kash.insights.Category, name: String?) = setPair("category_names", c.name, name?.trim()?.take(30))
+
+    /** Icon chosen per category ("CUSTOM_1=church"). */
+    fun categoryIcons(): Map<com.kash.insights.Category, String> = pairs("category_icons")
+    fun setCategoryIcon(c: com.kash.insights.Category, icon: String?) = setPair("category_icons", c.name, icon)
+
+    private fun pairs(key: String): Map<com.kash.insights.Category, String> =
+        store.getStringSet(key).mapNotNull { e ->
+            val i = e.indexOf('=')
+            if (i <= 0) return@mapNotNull null
+            val cat = runCatching { com.kash.insights.Category.valueOf(e.substring(0, i)) }.getOrNull() ?: return@mapNotNull null
+            cat to e.substring(i + 1)
+        }.toMap()
+
+    private fun setPair(key: String, name: String, value: String?) {
+        val rest = store.getStringSet(key).filterNot { it.startsWith("$name=") }
+        store.putStringSet(key, (rest + listOfNotNull(value?.takeIf { it.isNotEmpty() }?.let { "$name=$it" })).toSet())
+    }
 }

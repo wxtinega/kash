@@ -86,6 +86,10 @@ fun HomeScreen(
             onStopTracking = { acct.provider?.let { vm.stopTracking(it) }; editing = null },
         )
     }
+    var renaming by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<AccountCard?>(null) }
+    renaming?.let { acct ->
+        RenameAccountDialog(acct, onDismiss = { renaming = null }, onSave = { n -> vm.renameAccount(acct.id, n); renaming = null })
+    }
     var budgetEdit by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<BudgetEdit?>(null) }
     budgetEdit?.let { e ->
         BudgetEditorDialog(
@@ -151,12 +155,34 @@ fun HomeScreen(
         ui.safe?.let { safe -> item(key = "safe") { SafeToSpendCard(safe, ui, hidden) } }
 
         if (ui.accounts.isNotEmpty() || ui.savingsTotal.isPositive) {
-            item(key = "accounts") { Accounts(ui.accounts, ui.savingsTotal, hidden, onSetBalance = { editing = it }) }
+            item(key = "accounts") { Accounts(ui.accounts, ui.savingsTotal, hidden, onSetBalance = { editing = it }, onRename = { renaming = it }) }
         }
 
         // Budgets: only when switched on in Settings.
         if (ui.budgetsOn) {
             item(key = "budgets") { BudgetsCard(ui.budgets, ui.dayBudgets, ui.dayPlans, hidden, onEdit = { budgetEdit = it }, onPlan = { planEdit = it }, modifier = Modifier.animateItem()) }
+        }
+
+        ui.ownAccountQuestions.forEach { q ->
+            item(key = "own-" + q.key) {
+                GlassCard(strong = true, modifier = Modifier.animateItem()) {
+                    Text(
+                        if (q.intoBank) "You sent ${q.example.display(hidden)} from M-Pesa to ${q.what}. Is that your own account?"
+                        else "You received ${q.example.display(hidden)} on M-Pesa from ${q.bank.displayName}. Did it come from your own ${q.bank.displayName} account?",
+                        style = MaterialTheme.typography.bodyLarge, color = Kash.colors.text,
+                    )
+                    Spacer(Modifier.height(Space.xxs))
+                    Text(
+                        "If yes, Kash moves your ${q.bank.displayName} balance with these and doesn't count them as spending or income.",
+                        style = MaterialTheme.typography.bodySmall, color = Kash.colors.textMuted,
+                    )
+                    Spacer(Modifier.height(Space.s))
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        KashButton("Yes, it's mine", { vm.answerOwnAccount(q.key, true) }, Modifier.weight(1f), icon = Lucide.Check)
+                        KashButton("No", { vm.answerOwnAccount(q.key, false) }, style = ButtonStyle.QUIET)
+                    }
+                }
+            }
         }
 
         ui.senderQuestions.forEach { q ->
@@ -315,7 +341,13 @@ private fun SafeToSpendCard(safe: SafeToSpend.Result, ui: HomeUi, hidden: Boolea
 }
 
 @Composable
-private fun Accounts(accounts: List<AccountCard>, savings: com.kash.parser.Money, hidden: Boolean, onSetBalance: (AccountCard) -> Unit) {
+private fun Accounts(
+    accounts: List<AccountCard>,
+    savings: com.kash.parser.Money,
+    hidden: Boolean,
+    onSetBalance: (AccountCard) -> Unit,
+    onRename: (AccountCard) -> Unit = {},
+) {
     val c = Kash.colors
     LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         items(accounts, key = { it.id }) { a ->
@@ -332,7 +364,12 @@ private fun Accounts(accounts: List<AccountCard>, savings: com.kash.parser.Money
                     a.estimated -> "Estimated · tap to correct"
                     else -> null
                 },
-                onClick = if (isBank) ({ onSetBalance(a) }) else null,
+                // Banks: set the balance. One of two M-Pesa lines: give it a name.
+                onClick = when {
+                    isBank -> ({ onSetBalance(a) })
+                    a.id.contains('#') -> ({ onRename(a) })
+                    else -> null
+                },
             )
         }
         if (savings.isPositive) item(key = "savings") { AccountTile(Lucide.PiggyBank, "Savings", savings.display(hidden)) }
@@ -451,6 +488,35 @@ private fun SetBalanceDialog(
             }
         },
         confirmButton = { KashButton("Save", { parsed?.let(onSave) }, enabled = parsed != null) },
+        dismissButton = { KashButton("Cancel", onDismiss, style = ButtonStyle.QUIET) },
+    )
+}
+
+/** Name one of two M-Pesa lines (e.g. "Personal", "Biz line"). Blank goes back to "M-Pesa · Line 1". */
+@Composable
+private fun RenameAccountDialog(account: AccountCard, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+    val c = Kash.colors
+    var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(account.name) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.background,
+        title = { Text("Name this line", style = MaterialTheme.typography.titleMedium, color = c.text) },
+        text = {
+            Column {
+                Text(
+                    "Your phone has two M-Pesa lines. A name makes it easy to tell them apart.",
+                    style = MaterialTheme.typography.bodyMedium, color = c.textMuted,
+                )
+                Spacer(Modifier.height(Space.m))
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(30) },
+                    label = { Text("Name") },
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = { KashButton("Save", { onSave(text) }) },
         dismissButton = { KashButton("Cancel", onDismiss, style = ButtonStyle.QUIET) },
     )
 }

@@ -37,7 +37,7 @@ data class BudgetAlert(val key: String, val title: String, val body: String)
 object Budgets {
 
     /** Categories a budget can be set for: anything that counts as spending. */
-    val budgetable: List<Category> = Category.entries.filter { it.isSpending }
+    val budgetable: List<Category> get() = Category.active.filter { it.isSpending }
 
     fun level(percent: Int): BudgetLevel = when {
         percent > 100 -> BudgetLevel.OVER

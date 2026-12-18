@@ -54,6 +54,8 @@ object BalanceChain {
     }
 
     private fun explainedByFuliza(tx: Transaction, gap: Money, credits: List<Transaction>): Boolean {
+        // Best evidence: the Fuliza notice for this very payment (same code).
+        credits.firstOrNull { it.code == "${tx.code}-FULIZA" }?.let { if (gap == it.amount) return true }
         val nearby = credits.filter {
             Duration.between(it.occurredAt, tx.occurredAt).abs() <= FULIZA_WINDOW
         }

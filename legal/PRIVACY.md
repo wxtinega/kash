@@ -16,6 +16,7 @@ language, what Kash does with your information. You must agree to it before usin
 With your permission, Kash reads the SMS messages on your phone:
 - **Messages from M-Pesa, Airtel Money, banks, and savings or investment providers** are read to find
   transactions (amounts, balances, dates, who you paid or who paid you, and reference codes).
+  Kash also reads which SIM each message arrived on, only to keep two M-Pesa lines apart.
 - **All other messages** are checked briefly, only to decide whether they are money messages
   or scams. Kash does not store their content.
 - **Possible scam messages:** Kash keeps only the sender's name or number and the reason it
@@ -28,7 +29,8 @@ arrives, it reads them again from your inbox and works out your balances, catego
 What it does keep, **only on your phone**:
 - your answers (for example, that a payment to a person was "Food"), which can include that
   person's name or phone number;
-- balances you typed in, budgets you set, accounts you removed, and bank sender names you confirmed;
+- balances you typed in, budgets you set, accounts you removed or renamed, bank accounts you said are
+  yours, bank sender names you confirmed, and categories you renamed or added;
 - your settings (theme, language, lock).
 
 Your answers, balances, budgets and account choices are **encrypted** (AES-256) with a key that is created

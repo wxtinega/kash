@@ -146,7 +146,13 @@ fun KashNav(
                 composable(Tab.SETTINGS.route) {
                     val repoState by app.repository.state.collectAsStateWithLifecycle()
                     val budgetSettings by app.budgets.state.collectAsStateWithLifecycle()
+                    val categorySettings by app.categories.state.collectAsStateWithLifecycle()
                     SettingsScreen(
+                        categories = categorySettings,
+                        onRenameCategory = { cat, n -> app.categories.rename(cat, n); scope.launch { app.repository.refresh() } },
+                        onCategoryIcon = { cat, i -> app.categories.setIcon(cat, i); scope.launch { app.repository.refresh() } },
+                        onAddCategory = { n, i -> app.categories.add(n, i); scope.launch { app.repository.refresh() } },
+                        onDeleteCategory = { cat -> app.categories.delete(cat); scope.launch { app.repository.refresh() } },
                         budgetsOn = budgetSettings.enabled,
                         onBudgets = { app.budgets.setEnabled(it) },
                         settings = settings,

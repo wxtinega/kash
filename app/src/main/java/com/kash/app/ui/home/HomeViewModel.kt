@@ -55,6 +55,7 @@ data class HomeUi(
     val gaps: List<MissingMoney> = emptyList(),
     val fuliza: Money = Money.ZERO,
     val senderQuestions: List<SenderQuestion> = emptyList(),
+    val ownAccountQuestions: List<com.kash.app.data.OwnAccountQuestion> = emptyList(),
     /** Budgets (optional). Empty and hidden unless switched on in Settings. */
     val budgetsOn: Boolean = false,
     val budgets: List<BudgetStatus> = emptyList(),
@@ -118,6 +119,7 @@ class HomeViewModel(private val repo: KashRepository, private val budgetStore: B
             gaps = s.gaps,
             fuliza = s.fulizaOutstanding,
             senderQuestions = s.senderQuestions,
+            ownAccountQuestions = s.ownAccountQuestions,
             budgetsOn = budgetSettings.enabled,
             budgets = budgetStatus,
             dayBudgets = dayBudgets,
@@ -133,6 +135,18 @@ class HomeViewModel(private val repo: KashRepository, private val budgetStore: B
     fun removeDayPlan(category: Category?, date: LocalDate) = budgetStore.removePlan(category, date)
 
     fun setShowOlder(show: Boolean) = showOlder.update { show }
+
+    fun renameAccount(id: String, name: String?) {
+        viewModelScope.launch {
+            try { repo.renameAccount(id, name) } catch (t: Throwable) { _messages.tryEmit(HumanErrors.message(t)) }
+        }
+    }
+
+    fun answerOwnAccount(key: String, own: Boolean) {
+        viewModelScope.launch {
+            try { repo.answerOwnAccount(key, own) } catch (t: Throwable) { _messages.tryEmit(HumanErrors.message(t)) }
+        }
+    }
 
     fun answerSender(q: SenderQuestion, isMyBank: Boolean) {
         viewModelScope.launch {

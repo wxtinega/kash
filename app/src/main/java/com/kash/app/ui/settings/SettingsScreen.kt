@@ -19,6 +19,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -53,8 +54,17 @@ fun SettingsScreen(
     contentPadding: PaddingValues,
     budgetsOn: Boolean = false,
     onBudgets: (Boolean) -> Unit = {},
+    categories: com.kash.app.data.CategorySettings = com.kash.app.data.CategorySettings(),
+    onRenameCategory: (com.kash.insights.Category, String) -> Unit = { _, _ -> },
+    onCategoryIcon: (com.kash.insights.Category, String) -> Unit = { _, _ -> },
+    onAddCategory: (String, String) -> Unit = { _, _ -> },
+    onDeleteCategory: (com.kash.insights.Category) -> Unit = {},
 ) {
     val c = Kash.colors
+    var showCategories by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (showCategories) {
+        CategoriesEditor(categories, onRenameCategory, onCategoryIcon, onAddCategory, onDeleteCategory, onClose = { showCategories = false })
+    }
     val isOnline by online.collectAsStateWithLifecycle(initialValue = true)
 
     LazyColumn(
@@ -97,6 +107,19 @@ fun SettingsScreen(
                         checked = p !in ignoredProviders,
                         onChange = { onTracked(p, it) },
                     )
+                }
+            }
+        }
+        item {
+            GlassCard(onClick = { showCategories = true }, onClickLabel = "Edit categories") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconDot(Lucide.Tag)
+                    Spacer(Modifier.width(Space.m))
+                    Column(Modifier.weight(1f)) {
+                        Text("Categories", style = MaterialTheme.typography.bodyLarge, color = c.text)
+                        Text("Rename them, pick icons, or add your own.", style = MaterialTheme.typography.bodySmall, color = c.textMuted)
+                    }
+                    androidx.compose.material3.Icon(Lucide.ChevronRight, null, tint = c.textMuted)
                 }
             }
         }

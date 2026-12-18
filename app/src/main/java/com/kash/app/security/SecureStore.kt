@@ -46,6 +46,16 @@ class SecureStore(context: Context, name: String) {
         prefs.edit().remove(hash(key)).apply()
     }
 
+    /** Delete every entry whose (decrypted) value matches. Names are hashed, so this goes by value. */
+    fun removeWhereValue(match: (String) -> Boolean) {
+        val gone = prefs.all.filter { (_, v) ->
+            (v as? String)?.let { runCatching { String(decrypt(Base64.decode(it, Base64.NO_WRAP)), Charsets.UTF_8) }.getOrNull() }?.let(match) == true
+        }.keys
+        if (gone.isEmpty()) return
+        prefs.edit().apply { gone.forEach { remove(it) } }.apply()
+        cache.clear()
+    }
+
     fun getLong(key: String): Long? = getString(key)?.toLongOrNull()
     fun putLong(key: String, value: Long) = putString(key, value.toString())
 

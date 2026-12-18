@@ -16,8 +16,9 @@ class InMemoryLearnedRules : LearnedRules {
 }
 
 /** Categories offered when the user taps "Other…": everything money can go out to. */
-val OUTGOING_CATEGORIES: List<Category> = Category.entries.filter { it.isSpending && it != Category.OTHER } +
-    listOf(Category.SAVINGS, Category.TRANSFER, Category.OTHER)
+val OUTGOING_CATEGORIES: List<Category>
+    get() = Category.active.filter { it.isSpending && it != Category.OTHER } +
+        listOf(Category.SAVINGS, Category.TRANSFER, Category.OTHER)
 
 /** What the app does with a transaction it can't place. */
 sealed interface Placement {
@@ -51,13 +52,14 @@ class Categorizer(
         transferEvidence(tx)?.let { return Placement.Known(Categorized(Category.TRANSFER, Source.LINKED_TRANSFER, it)) }
 
         // An answer given for this exact payment always wins.
-        learned.get(MerchantKey.single(tx))?.let {
+        // (A deleted category of the user's own counts as no answer: the payment goes back to unsorted.)
+        learned.get(MerchantKey.single(tx))?.takeIf { it.isActive }?.let {
             return Placement.Known(Categorized(it, Source.LEARNED, "You marked this payment as ${it.label}"))
         }
 
         val key = MerchantKey.of(tx)
         if (key != null) {
-            (learned.get(key) ?: key.parent?.let(learned::get))?.let {
+            (learned.get(key)?.takeIf { it.isActive } ?: key.parent?.let(learned::get)?.takeIf { it.isActive })?.let {
                 return Placement.Known(Categorized(it, Source.LEARNED, "You marked ${tx.counterparty} as ${it.label}"))
             }
         }

@@ -11,6 +11,8 @@ data class RawSms(
     val sender: String,
     val body: String,
     val receivedAt: Instant,
+    /** Which SIM it arrived on (Android subscription id), when the phone says. */
+    val line: Int? = null,
 )
 
 enum class Provider(val displayName: String) {
@@ -60,6 +62,8 @@ enum class TxType(val flow: Flow) {
     FULIZA_LOAN(Flow.CREDIT_LINE),
     FULIZA_REPAY(Flow.OUT),
     REVERSAL(Flow.ADJUST),
+    /** "Your account balance was: ..." after a balance check: states the balance, moves no money. */
+    BALANCE(Flow.ADJUST),
     BANK_CREDIT(Flow.IN),
     BANK_DEBIT(Flow.OUT),
     /** A fund confirming it received / paid out money. Updates savings only, never spending. */
@@ -105,6 +109,8 @@ data class Transaction(
     /** When the phone received the SMS. Orders transactions within the same minute correctly. */
     val receivedAt: java.time.Instant? = null,
     val parserVersion: Int = PARSER_VERSION,
+    /** SIM the message arrived on; separates two M-Pesa lines on one phone. */
+    val line: Int? = null,
 )
 
 enum class IgnoreReason {
